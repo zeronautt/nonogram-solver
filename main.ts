@@ -86,7 +86,6 @@ function lineDP(line: Int8Array, clue: number[], ws: Workspace): number | null {
   const bwd = ws.bwd;
   const fillPref = ws.fillPref;
   const emptyPref = ws.emptyPref;
-  const cap = (v: number): number => (v > INF ? INF : v);
 
   fillPref[0] = 0;
   emptyPref[0] = 0;
@@ -94,38 +93,40 @@ function lineDP(line: Int8Array, clue: number[], ws: Workspace): number | null {
     fillPref[i + 1] = fillPref[i] + (line[i] === FILLED ? 1 : 0);
     emptyPref[i + 1] = emptyPref[i] + (line[i] === EMPTY ? 1 : 0);
   }
-  const noFilled = (a: number, b: number): boolean => fillPref[b] - fillPref[a] === 0;
-  const noEmpty = (a: number, b: number): boolean => emptyPref[b] - emptyPref[a] === 0;
 
-  for (let i = 0; i <= L; i++) fwd[i] = noFilled(0, i) ? 1 : 0;
+  for (let i = 0; i <= L; i++) fwd[i] = fillPref[i] === 0 ? 1 : 0;
   for (let j = 1; j <= k; j++) {
     const len = clue[j - 1];
+    const base = j * W1;
+    const prevBase = (j - 1) * W1;
     for (let i = 0; i <= L; i++) {
       let v = 0;
-      if (i > 0 && line[i - 1] !== FILLED) v += fwd[j * W1 + i - 1];
+      if (i > 0 && line[i - 1] !== FILLED) v += fwd[base + i - 1];
       const s = i - len;
-      if (s >= 0 && noEmpty(s, i)) {
+      if (s >= 0 && emptyPref[i] - emptyPref[s] === 0) {
         if (j === 1) v += fwd[s];
-        else if (s >= 1 && line[s - 1] !== FILLED) v += fwd[(j - 1) * W1 + s - 1];
+        else if (s >= 1 && line[s - 1] !== FILLED) v += fwd[prevBase + s - 1];
       }
-      fwd[j * W1 + i] = cap(v);
+      fwd[base + i] = v > INF ? INF : v;
     }
   }
   const total = fwd[k * W1 + L];
   if (total === 0) return null;
 
-  for (let i = 0; i <= L; i++) bwd[k * W2 + i] = noFilled(i, L) ? 1 : 0;
+  for (let i = 0; i <= L; i++) bwd[k * W2 + i] = fillPref[L] - fillPref[i] === 0 ? 1 : 0;
   for (let j = k - 1; j >= 0; j--) {
     const len = clue[j];
+    const base = j * W2;
+    const nextBase = (j + 1) * W2;
     for (let i = L; i >= 0; i--) {
       let v = 0;
-      if (i < L && line[i] !== FILLED) v += bwd[j * W2 + i + 1];
+      if (i < L && line[i] !== FILLED) v += bwd[base + i + 1];
       const e = i + len;
-      if (e <= L && noEmpty(i, e)) {
+      if (e <= L && emptyPref[e] - emptyPref[i] === 0) {
         if (j === k - 1) v += bwd[k * W2 + e];
-        else if (e < L && line[e] !== FILLED) v += bwd[(j + 1) * W2 + e + 1];
+        else if (e < L && line[e] !== FILLED) v += bwd[nextBase + e + 1];
       }
-      bwd[j * W2 + i] = cap(v);
+      bwd[base + i] = v > INF ? INF : v;
     }
   }
   return total;
@@ -147,17 +148,22 @@ function analyzeLine(line: Int8Array, clue: number[], ws: Workspace): number | n
   const bwd = ws.bwd;
   const forced = ws.forced;
   const emptyCount = ws.emptyCount;
-  const cap = (v: number): number => (v > INF ? INF : v);
-  for (let c = 0; c < L; c++) {
-    let ec = 0;
-    if (line[c] !== FILLED) {
-      for (let j = 0; j <= k; j++) {
-        const a = fwd[j * W1 + c];
-        const b = bwd[j * W2 + c + 1];
-        if (a > 0 && b > 0) ec = cap(ec + cap(a * b));
-      }
+  for (let c = 0; c < L; c++) emptyCount[c] = 0;
+  for (let j = 0; j <= k; j++) {
+    const fb = j * W1;
+    const bb = j * W2;
+    for (let c = 0; c < L; c++) {
+      if (line[c] === FILLED) continue;
+      const a = fwd[fb + c];
+      if (a === 0) continue;
+      const b = bwd[bb + c + 1];
+      if (b === 0) continue;
+      const v = emptyCount[c] + a * b;
+      emptyCount[c] = v > INF ? INF : v;
     }
-    emptyCount[c] = ec;
+  }
+  for (let c = 0; c < L; c++) {
+    const ec = emptyCount[c];
     const canEmpty = ec > 0;
     const canFill = line[c] !== EMPTY && total - ec > 0;
     if (!canEmpty && !canFill) return null;
@@ -602,7 +608,9 @@ function main(): void {
     // Deterministic work budget, scaled by puzzle size: small puzzles need
     // little search, large ones get the most. The whole set shares the
     // 60 second wall in the sandbox; these budgets keep a local run fast.
-    const budget = 4000 + 60 * cells;
+    // The cap keeps the big puzzles from eating the whole wall: a run
+    // past the wall scores nothing, so the set must finish with room.
+    const budget = Math.min(4000 + 60 * cells, 130000);
     const grid = solvePuzzle(puzzle, budget);
     mkdirSync(join(O, id), { recursive: true });
     writeFileSync(join(O, id, 'solution.txt'), gridText(puzzle, grid));
